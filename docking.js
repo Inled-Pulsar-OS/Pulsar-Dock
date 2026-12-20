@@ -2858,6 +2858,10 @@ export class IconAnimator {
     }
 
     removeAnimation(target, name) {
+        // destroy() on the animator nulls _animations; icons built afterwards
+        // (or destroyed late) still call this.
+        if (!this._animations)
+            return;
         const pairs = this._animations[name];
         if (!pairs)
             return;

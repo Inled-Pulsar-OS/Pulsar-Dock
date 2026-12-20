@@ -35,6 +35,22 @@ import {
     WindowPreview,
 } from './imports.js';
 
+// gjs answers GObject.Object.prototype.toString from the JS wrapper, so a
+// disposed actor can be told apart without touching its C object. Actor
+// methods (is_finalized, get_stage...) are not safe: on a disposed actor they
+// log a critical, and "is_finalized" is not even a GObject method.
+const _gobjectToString = GObject.Object.prototype.toString;
+function actorAlive(actor) {
+    if (!actor)
+        return false;
+    try {
+        const desc = _gobjectToString.call(actor);
+        return !(desc.includes('(DISPOSED)') || desc.includes('(FINALIZED)'));
+    } catch {
+        return false;
+    }
+}
+
 import {Extension} from './dependencies/shell/extensions/extension.js';
 
 // Use __ () and N__() for the extension gettext domain, and reuse
@@ -774,7 +790,7 @@ export const DockAbstractAppIcon = GObject.registerClass({
         // stands in for the dock icon (dash.js keeps the reference in sync).
         const magnified =
             this._pulsarMagnifyClone &&
-            !this._pulsarMagnifyClone.is_finalized?.() &&
+            actorAlive(this._pulsarMagnifyClone) &&
             this._pulsarMagnifyClone.visible
                 ? this._pulsarMagnifyClone
                 : null;
@@ -856,7 +872,7 @@ export const DockAbstractAppIcon = GObject.registerClass({
             stopWatching();
             // The actor may have been destroyed while bouncing
             try {
-                if (target && !target.is_finalized?.() && target.get_stage?.()) {
+                if (actorAlive(target) && target.get_stage?.()) {
                     target.ease({
                         translation_y: 0,
                         scale_x: 1,
@@ -874,7 +890,7 @@ export const DockAbstractAppIcon = GObject.registerClass({
                 return;
             }
 
-            if (target.is_finalized?.() || !target.get_stage?.()) {
+            if (!actorAlive(target) || !target.get_stage?.()) {
                 settle();
                 return;
             }

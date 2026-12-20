@@ -3264,8 +3264,12 @@ function ensureActorVisibleInScrollView(scrollView, actor) {
     // access to scrollView.[hv]scroll was deprecated in gnome 46
     // instead, adjustment can be accessed directly
     // keep old way for backwards compatibility (gnome <= 45)
-    const vAdjustment = scrollView.vadjustment ?? scrollView.vscroll.adjustment;
-    const hAdjustment = scrollView.hadjustment ?? scrollView.hscroll.adjustment;
+    const vAdjustment = scrollView.vadjustment ?? scrollView.vscroll?.adjustment;
+    const hAdjustment = scrollView.hadjustment ?? scrollView.hscroll?.adjustment;
+    // The scroll view can be mid-destruction (icon focus change while the dock
+    // is being torn down or rebuilt): nothing to scroll then.
+    if (!vAdjustment || !hAdjustment)
+        return [0, 0];
     const {value: vValue0, pageSize: vPageSize, upper: vUpper} = vAdjustment;
     const {value: hValue0, pageSize: hPageSize, upper: hUpper} = hAdjustment;
     let [hValue, vValue] = [hValue0, vValue0];
