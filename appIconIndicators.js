@@ -791,6 +791,8 @@ export class UnityIndicator extends IndicatorBase {
     }
 
     destroy() {
+        if (this._source._notificationBadgeBin === this._notificationBadgeBin)
+            this._source._notificationBadgeBin = null;
         this._notificationBadgeBin?.destroy();
         this._notificationBadgeBin = null;
         this._updateNotificationAccessibility(0);
@@ -803,12 +805,16 @@ export class UnityIndicator extends IndicatorBase {
     }
 
     _updateNotificationBadgeStyle() {
+        const dockManager = Docking.DockManager.getDefault();
+        if (!dockManager || !this._notificationBadgeBin)
+            return;
+
         const themeContext = St.ThemeContext.get_for_stage(global.stage);
         const fontDesc = themeContext.get_font();
         const defaultFontSize = fontDesc.get_size() / 1024;
-        let fontSize = defaultFontSize * 0.9;
-        const {iconSize} = Main.overview.dash;
-        const defaultIconSize = Docking.DockManager.settings.get_default_value(
+        let fontSize = defaultFontSize * 0.72;
+        const iconSize = Main.overview.dash?.iconSize ?? 48;
+        const defaultIconSize = dockManager.settings.get_default_value(
             'dash-max-icon-size').unpack();
 
         if (!fontDesc.get_size_is_absolute()) {
@@ -824,13 +830,12 @@ export class UnityIndicator extends IndicatorBase {
             sizeMultiplier = iconSize / defaultIconSize;
         }
 
-        fontSize = Math.round(sizeMultiplier * fontSize);
-        const leftMargin = Math.round(sizeMultiplier * 3);
+        fontSize = Math.max(8, Math.round(sizeMultiplier * fontSize));
+        const overhang = Math.max(1, Math.round(sizeMultiplier * 2));
 
-        this._notificationBadgeBin.child.set_style(
-            `font-size: ${fontSize}px;` +
-            `margin-left: ${leftMargin}px`
-        );
+        this._notificationBadgeBin.child.set_style(`font-size: ${fontSize}px;`);
+        this._notificationBadgeBin.translation_x = overhang;
+        this._notificationBadgeBin.translation_y = -overhang;
     }
 
     _notificationBadgeCountToText(count) {
@@ -879,7 +884,7 @@ export class UnityIndicator extends IndicatorBase {
 
         this._notificationBadgeBin = new St.Bin({
             child: new St.Label({
-                styleClass: 'notification-badge',
+                styleClass: 'notification-badge dock-notification-badge',
                 text,
             }),
             xAlign: Clutter.ActorAlign.END,
@@ -891,6 +896,7 @@ export class UnityIndicator extends IndicatorBase {
             Pango.EllipsizeMode.MIDDLE;
 
         this._source._iconContainer.add_child(this._notificationBadgeBin);
+        this._source._notificationBadgeBin = this._notificationBadgeBin;
         this._updateNotificationBadgeStyle();
 
         const themeContext = St.ThemeContext.get_for_stage(global.stage);
@@ -939,6 +945,8 @@ export class UnityIndicator extends IndicatorBase {
             this._updateNotificationsBadge(text);
         } else if (this._notificationBadgeBin) {
             this._signalsHandler.removeWithLabel(UnityIndicator.notificationBadgeSignals);
+            if (this._source._notificationBadgeBin === this._notificationBadgeBin)
+                this._source._notificationBadgeBin = null;
             this._notificationBadgeBin.destroy();
             this._notificationBadgeBin = null;
         }
