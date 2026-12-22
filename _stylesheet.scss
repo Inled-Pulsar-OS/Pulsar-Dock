@@ -491,6 +491,17 @@ $dock_style_modes: null, shrink, extended, extended-shrink;
     margin: 2px;
 }
 
+#dashtodockContainer .notification-badge,
+.dock-notification-badge {
+    background-color: #ff3b30;
+    padding: 0.12em 0.42em;
+    border-radius: 1em;
+    margin: 0;
+    font-weight: bold;
+    text-align: center;
+    color: white;
+}
+
 #dashtodockPreviewSeparator.popup-separator-menu-item-horizontal {
     width: 1px;
     height: auto;
@@ -577,3 +588,24 @@ $dock_style_modes: null, shrink, extended, extended-shrink;
     }
 }
 
+
+// PulsarOS compact dock: icons closer together and closer to the bar edge
+#dashtodockContainer.bottom #dash,
+#dashtodockContainer.bottom.shrink #dash {
+    .dash-item-container {
+        margin-left: 1px;
+        margin-right: 1px;
+
+        .overview-tile .overview-icon,
+        .app-well-app .overview-icon {
+            padding: 0;
+        }
+    }
+
+    #dashtodockDashContainer {
+        padding-left: 4px;
+        padding-right: 4px;
+        padding-top: 3px;
+        padding-bottom: 3px;
+    }
+}

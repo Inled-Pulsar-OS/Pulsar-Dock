@@ -22,7 +22,7 @@
     spacing: 6px; }
   #dashtodockContainer.bottom #dash .dash-separator {
     background-color: rgba(255, 255, 255, 0.1);
-    margin: 0 4px;
+    margin: 0 12px;
     width: 1px;
     height: 0;
     margin-bottom: 4px; }
@@ -105,7 +105,7 @@
     spacing: 2px; }
   #dashtodockContainer.bottom.shrink #dash .dash-separator {
     background-color: rgba(255, 255, 255, 0.1);
-    margin: 0 1px;
+    margin: 0 8px;
     width: 1px;
     height: 0;
     margin-bottom: 4px; }
@@ -188,7 +188,7 @@
     spacing: 6px; }
   #dashtodockContainer.bottom.extended #dash .dash-separator {
     background-color: rgba(255, 255, 255, 0.1);
-    margin: 0 4px;
+    margin: 0 12px;
     width: 1px;
     height: 0;
     margin-bottom: 0; }
@@ -279,7 +279,7 @@
     spacing: 2px; }
   #dashtodockContainer.bottom.extended.shrink #dash .dash-separator {
     background-color: rgba(255, 255, 255, 0.1);
-    margin: 0 1px;
+    margin: 0 8px;
     width: 1px;
     height: 0;
     margin-bottom: 0; }
@@ -1528,6 +1528,16 @@
   text-align: center;
   margin: 2px; }
 
+#dashtodockContainer .notification-badge,
+.dock-notification-badge {
+  background-color: #ff3b30;
+  padding: 0.12em 0.42em;
+  border-radius: 1em;
+  margin: 0;
+  font-weight: bold;
+  text-align: center;
+  color: white; }
+
 #dashtodockPreviewSeparator.popup-separator-menu-item-horizontal {
   width: 1px;
   height: auto;
@@ -1879,3 +1889,22 @@
     box-shadow: none !important;
     icon-shadow: none !important;
     border-color: transparent !important; }
+
+/* PulsarOS compact dock: icons closer together and closer to the bar edge */
+#dashtodockContainer.bottom #dash .dash-item-container .overview-tile .overview-icon,
+#dashtodockContainer.bottom #dash .dash-item-container .app-well-app .overview-icon,
+#dashtodockContainer.bottom.shrink #dash .dash-item-container .overview-tile .overview-icon,
+#dashtodockContainer.bottom.shrink #dash .dash-item-container .app-well-app .overview-icon {
+  padding: 0; }
+
+#dashtodockContainer.bottom #dash .dash-item-container,
+#dashtodockContainer.bottom.shrink #dash .dash-item-container {
+  margin-left: 1px;
+  margin-right: 1px; }
+
+#dashtodockContainer.bottom #dash #dashtodockDashContainer,
+#dashtodockContainer.bottom.shrink #dash #dashtodockDashContainer {
+  padding-left: 4px;
+  padding-right: 4px;
+  padding-top: 3px;
+  padding-bottom: 3px; }

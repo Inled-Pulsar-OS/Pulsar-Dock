@@ -261,6 +261,15 @@ export const DockAbstractAppIcon = GObject.registerClass({
         this._previewMenu = null;
     }
 
+    /**
+     * Draw the resting dock icon from the theme's native raster: St asks
+     * for the scale-appropriate asset (96px on a 2x monitor), so the icon
+     * lands 1:1 on physical pixels without a downscaled 2x wrapper.
+     */
+    _createIcon(iconSize) {
+        return super._createIcon(iconSize);
+    }
+
     _onDestroy() {
         super._onDestroy();
 

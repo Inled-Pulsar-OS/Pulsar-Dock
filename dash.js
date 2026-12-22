@@ -52,6 +52,9 @@ const PULSAR_MAGNIFY_CONVEXITY = 1;
 const PULSAR_MAGNIFY_SETTLE_MS = 80;
 const PULSAR_MAGNIFY_TIME_CONSTANTS = 2;
 const PULSAR_MAGNIFY_EPSILON = 0.01;
+// Scale is in the 1..2 range, so it needs a much tighter snap threshold
+// than a translation in pixels: 0.01 here was a visible one-pixel jump.
+const PULSAR_MAGNIFY_SCALE_EPSILON = 0.0004;
 const PULSAR_MAGNIFY_PANEL_PAD = 10;
 // PULSAR-GG5B -- safety cap for a launch freeze whose bounce never
 // settles; the bounce end or the app opening normally releases first.
@@ -1051,13 +1054,22 @@ export const DockDash = GObject.registerClass({
         let settled = true;
 
         for (const property of Object.keys(targets)) {
-            actor.remove_transition?.(property);
-
             const target = targets[property];
             const current = actor[property];
-            const next = current + (target - current) * factor;
 
-            if (Math.abs(target - next) < PULSAR_MAGNIFY_EPSILON) {
+            // Leaving an already-settled property alone avoids a write (and
+            // a redraw) every frame while the pointer rests on the dock.
+            if (current === target)
+                continue;
+
+            actor.remove_transition?.(property);
+
+            const next = current + (target - current) * factor;
+            const epsilon = property.startsWith('scale')
+                ? PULSAR_MAGNIFY_SCALE_EPSILON
+                : PULSAR_MAGNIFY_EPSILON;
+
+            if (Math.abs(target - next) < epsilon) {
                 actor[property] = target;
                 continue;
             }
@@ -1243,15 +1255,19 @@ export const DockDash = GObject.registerClass({
             if (!sourceActor?.mapped)
                 continue;
 
-            const [x, y] = container.get_transformed_position();
-            const [width, height] = container.get_transformed_size();
+            // Base geometry from the layout, not from the transformed
+            // position: the latter already carries the eased translation,
+            // and subtracting it again made the base centre wobble by the
+            // rounding error while the row eased, so a resting pointer
+            // could make the icons tremble.
+            const [boxX, boxY] = this._box.get_transformed_position();
+            const width = container.width;
+            const height = container.height;
+            const x = boxX + container.x;
+            const y = boxY + container.y;
             if (![x, y, width, height].every(Number.isFinite) ||
                 width <= 0 || height <= 0)
                 continue;
-
-            const applied = this._isHorizontal
-                ? container.translation_x
-                : container.translation_y;
 
             row.push({
                 container,
@@ -1267,9 +1283,9 @@ export const DockDash = GObject.registerClass({
                 magnifies: Boolean(delegate.icon) ||
                     container instanceof DockMinimizedWindowItem,
                 length: this._isHorizontal ? width : height,
-                center: (this._isHorizontal
+                center: this._isHorizontal
                     ? x + width / 2
-                    : y + height / 2) - applied,
+                    : y + height / 2,
                 level: 0,
                 growth: 0,
                 translation: 0,
@@ -1387,9 +1403,9 @@ export const DockDash = GObject.registerClass({
         const icon = delegate?.icon;
         const app = delegate?.app;
         const realIcon = icon?.icon;
+        const sameSource = !!realIcon && entry.sourceActor === icon._iconBin;
 
-        if (!app?.create_icon_texture || !realIcon ||
-            entry.sourceActor !== icon._iconBin) {
+        if (!sameSource) {
             return new Clutter.Clone({
                 source: entry.sourceActor,
                 reactive: false,
@@ -1399,21 +1415,64 @@ export const DockDash = GObject.registerClass({
         const zoom = Math.max(1,
             Docking.DockManager.settings.magnificationSizeFactor ||
             PULSAR_MAGNIFY_ZOOM);
+
         let themeScale = 1;
         try {
             themeScale =
-                St.ThemeContext.get_for_stage(global.stage).scaleFactor || 1;
-        } catch {}
+                St.ThemeContext.get_for_stage(global.stage).scale_factor || 1;
+        } catch {
+            themeScale = 1;
+        }
+        if (!Number.isFinite(themeScale) || themeScale <= 0)
+            themeScale = 1;
 
         const slot = this.iconSize || 48;
+        const slotPhys = slot * themeScale;
+
+        // St loads a themed icon at
+        //   logicalSize * ceil(paintScale * resourceScale)
+        // pixels. On the 4K panel (scale 2 for both) that is four pixels
+        // per logical pixel, so asking for slot*zoom logical pixels gave a
+        // 388px texture for a picture that is at most 192px tall; minifying
+        // it that far made the edges of the floating copy look pixelated
+        // while the real icon (two times smaller texture) stayed clean.
+        // Size the request so the texture lands on the magnified physical
+        // size instead. The actor that carries it still uses physical
+        // pixels (logical * paintScale), which is the size St gives it.
+        let resourceScale = themeScale;
+        try {
+            const scale = entry.sourceActor.get_resource_scale?.();
+            if (Number.isFinite(scale) && scale > 0)
+                resourceScale = scale;
+        } catch {
+            resourceScale = themeScale;
+        }
+        const texDensity = Math.max(1,
+            Math.ceil(themeScale * resourceScale));
+        const wantedPhys = Math.ceil(slot * zoom) * themeScale;
         const hiRes = Math.min(512,
-            Math.max(2, Math.ceil(slot * zoom * themeScale)));
+            Math.max(2, Math.ceil(wantedPhys / texDensity)));
+        const hiResPhys = hiRes * themeScale;
 
         let hiResIcon = null;
-        try {
-            hiResIcon = app.create_icon_texture(hiRes);
-        } catch {
-            hiResIcon = null;
+        if (app?.create_icon_texture) {
+            try {
+                hiResIcon = app.create_icon_texture(hiRes);
+            } catch {
+                hiResIcon = null;
+            }
+        }
+        // Non-app dock items (Show Apps, Trash, locations) carry a GIcon: draw
+        // that again at the magnified size instead of upscaling a small clone.
+        if (!hiResIcon) {
+            const gicon = realIcon.gicon ?? realIcon.fallback_gicon ?? null;
+            if (gicon) {
+                try {
+                    hiResIcon = new St.Icon({ gicon, icon_size: hiRes });
+                } catch {
+                    hiResIcon = null;
+                }
+            }
         }
         if (!hiResIcon) {
             return new Clutter.Clone({
@@ -1424,7 +1483,7 @@ export const DockDash = GObject.registerClass({
 
         // A fixed size, so a layout manager on the wrapper can never shrink
         // the texture back to the dock size (which would defeat the point).
-        hiResIcon.set_size(hiRes, hiRes);
+        hiResIcon.set_size(hiResPhys, hiResPhys);
         hiResIcon.set_pivot_point(0.5, 0.5);
         if (typeof realIcon.get_style_class_name === 'function') {
             const styleClass = realIcon.get_style_class_name();
@@ -1435,13 +1494,13 @@ export const DockDash = GObject.registerClass({
         const wrapper = new Clutter.Actor({
             reactive: false,
             clip_to_allocation: false,
-            width: slot,
-            height: slot,
+            width: slotPhys,
+            height: slotPhys,
         });
         wrapper.add_child(hiResIcon);
-        wrapper._pulsarHiRes = hiRes;
+        wrapper._pulsarHiRes = hiResPhys;
         wrapper._pulsarHiResIcon = hiResIcon;
-        this._pulsarMagnifyFitHiRes(wrapper, slot, slot);
+        this._pulsarMagnifyFitHiRes(wrapper, slotPhys, slotPhys);
 
         return wrapper;
     }
@@ -1454,8 +1513,194 @@ export const DockDash = GObject.registerClass({
             return;
 
         const scale = Math.min(width / hiRes, height / hiRes);
+        // Centred to the half pixel: snapping the origin made the icon jump
+        // by a device pixel at a time while the row moved slowly.
         icon.set_position((width - hiRes) / 2, (height - hiRes) / 2);
         icon.set_scale(scale, scale);
+    }
+
+    /**
+     * Mirror the app's notification badge on the real dock icon for a
+     * magnified picture. The real badge is hidden by
+     * _pulsarMagnifyHideOriginal, so the copy lives in Main.uiGroup above
+     * every clone and is positioned from the clone's current stage transform
+     * every frame.
+     */
+    _pulsarMagnifySyncBadge(iconOrEntry, clone) {
+        if (!clone || clone.is_finalized?.())
+            return;
+
+        const icon = iconOrEntry?.delegate ?? iconOrEntry;
+        const badge = icon?._notificationBadgeBin;
+        const sourceLabel = badge?.child;
+        const insideClone = !!clone._pulsarHiResIcon;
+        let label = clone._pulsarBadgeLabel;
+
+        if (!sourceLabel || sourceLabel.is_finalized?.() || !sourceLabel.visible) {
+            if (label && !label.is_finalized?.())
+                label.hide();
+            const holder = clone._pulsarBadgeHolder;
+            if (holder && !holder.is_finalized?.())
+                holder.hide();
+            return;
+        }
+
+        const zoom = Math.max(1,
+            Docking.DockManager.settings.magnificationSizeFactor ||
+            PULSAR_MAGNIFY_ZOOM);
+        const sourceStyle = sourceLabel.get_style?.() ?? '';
+
+        if (!label || label.is_finalized?.()) {
+            label = new St.Label({
+                style_class: 'notification-badge dock-notification-badge',
+                text: sourceLabel.text,
+                reactive: false,
+            });
+            label.set_pivot_point(0, 0);
+            label.clutter_text.ellipsize = sourceLabel.clutter_text.ellipsize;
+            if (insideClone) {
+                // The real badge sits inside #dashtodockContainer, so both the
+                // theme and the extension CSS match it there (box-shadow,
+                // padding, margins, colours). Give the copy the same ancestor
+                // name so it gets the exact same computed style.
+                const holder = new St.Widget({
+                    name: 'dashtodockContainer',
+                    reactive: false,
+                    clip_to_allocation: false,
+                    width: clone.width || this.iconSize || 48,
+                    height: clone.height || this.iconSize || 48,
+                });
+                holder.set_position(0, 0);
+                holder.add_child(label);
+                clone.add_child(holder);
+                clone._pulsarBadgeHolder = holder;
+            } else {
+                Main.uiGroup.add_child(label);
+            }
+            clone._pulsarBadgeLabel = label;
+            clone._pulsarBadgeStyleKey = null;
+        } else if (label.text !== sourceLabel.text) {
+            label.text = sourceLabel.text;
+        }
+        if (label.clutter_text.ellipsize !== sourceLabel.clutter_text.ellipsize)
+            label.clutter_text.ellipsize = sourceLabel.clutter_text.ellipsize;
+
+        if (insideClone) {
+            // Render the badge at the magnified size and scale it down inside
+            // the slot: the clone's own scale then brings it back to 1:1, so
+            // it stays sharp and keeps the icon's exact proportions. The CSS
+            // paddings and radius are in em, so they grow with the font.
+            const sizeMatch = /font-size\s*:\s*([0-9.]+)px/.exec(sourceStyle);
+            const baseFont = sizeMatch ? parseFloat(sizeMatch[1]) : 11;
+            const hiFont = baseFont * zoom;
+            const hiStyle = sizeMatch
+                ? sourceStyle.replace(sizeMatch[0], `font-size: ${hiFont}px`)
+                : `${sourceStyle}${sourceStyle.trim().endsWith(';') ? '' : ';'} font-size: ${hiFont}px;`;
+            const styleKey = `${zoom}|${sourceStyle}`;
+            if (clone._pulsarBadgeStyleKey !== styleKey) {
+                label.set_style(hiStyle);
+                clone._pulsarBadgeStyleKey = styleKey;
+            }
+        } else {
+            const style = sourceLabel.get_style?.();
+            if (style !== undefined && label.get_style?.() !== style)
+                label.set_style(style);
+        }
+
+        // Same source actor the floating clone mirrors (see
+        // _pulsarMagnifyRow): for app icons it is BaseIcon._iconBin, not the
+        // outer AppIcon widget. Measuring the badge from the outer widget
+        // shifted it down/right inside the clone.
+        const sourceActor = icon?.icon?._iconBin ?? icon?.icon ??
+            icon?._previewBin ?? icon?._iconBin ?? icon;
+        if (!sourceActor || sourceActor.is_finalized?.())
+            return;
+
+        const [badgeX, badgeY] = sourceLabel.get_transformed_position();
+        const [badgeWidth, badgeHeight] = sourceLabel.get_transformed_size();
+        const [sourceX, sourceY] = sourceActor.get_transformed_position();
+        const [sourceWidth, sourceHeight] = sourceActor.get_transformed_size();
+        if (![badgeX, badgeY, badgeWidth, badgeHeight,
+            sourceX, sourceY, sourceWidth, sourceHeight]
+            .every(Number.isFinite) || sourceWidth <= 0 || sourceHeight <= 0)
+            return;
+
+        const bx = badgeX - sourceX;
+        const by = badgeY - sourceY;
+
+        if (insideClone) {
+            // The wrapper mirrors the real icon's slot in local coordinates,
+            // so the badge sits at the same relative corner and scales with
+            // the icon about its pivot. No stage-space positioning per frame.
+            // The floating clone is a little off the real slot during the
+            // magnification (the source icon is already transformed by the
+            // dock while the copy mirrors the resting slot), so the measured
+            // offset leaves the badge a hair low and right. Lift it a touch
+            // in slot units (scaled with the icon, ~1.5px at 2x).
+            const BADGE_NUDGE_X = -0.75;
+            const BADGE_NUDGE_Y = -0.75;
+            label.set_position(bx + BADGE_NUDGE_X, by + BADGE_NUDGE_Y);
+            label.set_scale(1 / zoom, 1 / zoom);
+            label.show();
+            const holder = clone._pulsarBadgeHolder;
+            if (holder && !holder.is_finalized?.()) {
+                holder.show();
+                if (clone.get_last_child() !== holder)
+                    clone.set_child_above_sibling(holder, null);
+            }
+            return;
+        }
+
+        const width = clone.width || sourceWidth;
+        const height = clone.height || sourceHeight;
+        const sx = clone.scale_x || 1;
+        const sy = clone.scale_y || 1;
+
+        let pivotX = 0.5;
+        let pivotY = 1.0;
+        if (this._position === St.Side.TOP) {
+            pivotX = 0.5;
+            pivotY = 0.0;
+        } else if (this._position === St.Side.LEFT) {
+            pivotX = 0.0;
+            pivotY = 0.5;
+        } else if (this._position === St.Side.RIGHT) {
+            pivotX = 1.0;
+            pivotY = 0.5;
+        }
+
+        // Map the badge's corner through the clone's scale around its pivot
+        // (and its translation, if any), then keep the label itself scaled
+        // by the same amount.
+        const pvx = width * pivotX;
+        const pvy = height * pivotY;
+        const tx = clone.translation_x || 0;
+        const ty = clone.translation_y || 0;
+        const parentX = clone.x ?? sourceX;
+        const parentY = clone.y ?? sourceY;
+        label.set_position(
+            parentX + tx + pvx + (bx - pvx) * sx,
+            parentY + ty + pvy + (by - pvy) * sy);
+        if (badgeWidth > 0 && badgeHeight > 0)
+            label.set_size(badgeWidth, badgeHeight);
+        label.set_scale(sx, sy);
+        label.show();
+        if (Main.uiGroup.get_last_child() !== label)
+            Main.uiGroup.set_child_above_sibling(label, null);
+    }
+
+    /** Drop the floating copy of a magnified icon's notification badge. */
+    _pulsarMagnifyDestroyBadge(clone) {
+        const label = clone?._pulsarBadgeLabel;
+        if (label && !label.is_finalized?.())
+            label.destroy();
+        const holder = clone?._pulsarBadgeHolder;
+        if (holder && !holder.is_finalized?.())
+            holder.destroy();
+        if (clone) {
+            clone._pulsarBadgeLabel = null;
+            clone._pulsarBadgeHolder = null;
+        }
     }
 
     // --------------------------------------------------------------------
@@ -1685,6 +1930,7 @@ export const DockDash = GObject.registerClass({
 
         if (clone) {
             this._pulsarMagnificationClones.delete(icon);
+            this._pulsarMagnifyDestroyBadge(clone);
             clone.destroy();
         }
 
@@ -1695,6 +1941,10 @@ export const DockDash = GObject.registerClass({
             icon.icon ?? entry.originalVisual ?? entry.sourceActor;
         if (visual)
             visual.opacity = 255;
+
+        const badge = icon._notificationBadgeBin;
+        if (badge && !badge.is_finalized?.())
+            badge.opacity = 255;
 
         icon._pulsarMagnifyHidden = null;
     }
@@ -1736,6 +1986,10 @@ export const DockDash = GObject.registerClass({
         }
 
         originalVisual.opacity = 0;
+
+        const badge = icon._notificationBadgeBin;
+        if (badge && !badge.is_finalized?.())
+            badge.opacity = 0;
     }
 
     /**
@@ -1918,8 +2172,16 @@ export const DockDash = GObject.registerClass({
                 Math.abs(entry.container[slotProperty]) > 0.5 ||
                 entry.level > 0.001);
 
-            if (targetScale <= 1.001 && !clone && !icon._bouncing &&
-                !displaced) {
+            // Keep one clone per icon for the whole hover, not only while it
+            // is growing: swapping the real icon for a clone and back as the
+            // pointer slowly crossed the edge of the radius made the row
+            // snap. While the pointer is in the dock every icon is drawn by
+            // its clone, and they all go back to the real icons together once
+            // the row has settled.
+            const keepClone = this._pulsarMagActive || icon._bouncing;
+            const needsClone = keepClone || targetScale > 1.001 || displaced;
+
+            if (!needsClone && !clone) {
                 // Nothing to draw: make sure the real icon is visible.
                 this._pulsarMagnifyRelease(entry);
                 continue;
@@ -1993,6 +2255,9 @@ export const DockDash = GObject.registerClass({
                     }
                 }
 
+                // No pixel snapping: the eased translation is sub-pixel,
+                // and rounding it here made the whole row step instead of
+                // glide when the pointer moved slowly.
                 clone.set_position(sourceX, sourceY);
                 clone.set_size(sourceWidth, sourceHeight);
                 this._pulsarMagnifyFitHiRes(
@@ -2005,7 +2270,8 @@ export const DockDash = GObject.registerClass({
                     translation_y: 0,
                 }, factor);
 
-                if (targetScale <= 1.001 && cloneSettled && !displaced) {
+                if (!keepClone && targetScale <= 1.001 &&
+                    cloneSettled && !displaced) {
                     this._pulsarMagnifyRelease(entry);
                     continue;
                 }
@@ -2017,6 +2283,8 @@ export const DockDash = GObject.registerClass({
             clone.reactive = forwardClicks && !icon._bouncing;
             this._pulsarMagnifyHideOriginal(entry, clone);
             Main.uiGroup.set_child_above_sibling(clone, null);
+            // After the clone is raised, so the badge stays above it.
+            this._pulsarMagnifySyncBadge(entry, clone);
         }
 
         // Clones whose icon left the dock (or the row) follow them out.
@@ -2029,11 +2297,15 @@ export const DockDash = GObject.registerClass({
             this._pulsarMagnificationClones.delete(icon);
             if (icon._pulsarMagnifyClone === clone)
                 icon._pulsarMagnifyClone = null;
+            this._pulsarMagnifyDestroyBadge(clone);
             clone.destroy();
 
             const visual = icon._pulsarMagnifyHidden ?? icon.icon;
             if (visual)
                 visual.opacity = 255;
+            const badge = icon._notificationBadgeBin;
+            if (badge && !badge.is_finalized?.())
+                badge.opacity = 255;
             icon._pulsarMagnifyHidden = null;
         }
 
@@ -2446,6 +2718,7 @@ export const DockDash = GObject.registerClass({
         const clone = this._pulsarMagnificationClones.get(icon);
         if (clone) {
             this._pulsarMagnificationClones.delete(icon);
+            this._pulsarMagnifyDestroyBadge(clone);
             clone.destroy();
         }
         if (icon._pulsarMagnifyClone === clone)
@@ -2454,6 +2727,9 @@ export const DockDash = GObject.registerClass({
             icon.icon ?? (icon.icon?._iconBin ?? icon);
         if (visual)
             visual.opacity = 255;
+        const badge = icon._notificationBadgeBin;
+        if (badge && !badge.is_finalized?.())
+            badge.opacity = 255;
         icon._pulsarMagnifyHidden = null;
     }
 
@@ -2514,7 +2790,12 @@ export const DockDash = GObject.registerClass({
                 translation_y: dy !== 0 ? clone.translation_y + dy : 0,
                 duration,
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                onUpdate: () => {
+                    if (!clone.is_finalized?.())
+                        this._pulsarMagnifySyncBadge(icon, clone);
+                },
                 onComplete: () => {
+                    this._pulsarMagnifyDestroyBadge(clone);
                     if (!clone.is_finalized?.())
                         clone.destroy();
                     this._pulsarMagnificationClones?.delete(icon);
@@ -2525,6 +2806,9 @@ export const DockDash = GObject.registerClass({
                         icon.icon ?? icon;
                     if (visual)
                         visual.opacity = 255;
+                    const badge = icon._notificationBadgeBin;
+                    if (badge && !badge.is_finalized?.())
+                        badge.opacity = 255;
                     icon._pulsarMagnifyHidden = null;
                 },
             });
@@ -2591,6 +2875,10 @@ export const DockDash = GObject.registerClass({
                 actor.opacity = 255;
             }
 
+            const badge = icon._notificationBadgeBin;
+            if (badge && !badge.is_finalized?.())
+                badge.opacity = 255;
+
             icon._pulsarMagnifyHidden = null;
         });
 
@@ -2610,6 +2898,7 @@ export const DockDash = GObject.registerClass({
                 if (icon._pulsarMagnifyClone === clone)
                     icon._pulsarMagnifyClone = null;
 
+                this._pulsarMagnifyDestroyBadge(clone);
                 clone.destroy();
                 this._pulsarMagnificationClones.delete(icon);
             }
@@ -2976,9 +3265,13 @@ export const DockDash = GObject.registerClass({
                 // clone.
                 const orphan = this._pulsarMagnificationClones?.get(icon);
                 if (orphan) {
+                    this._pulsarMagnifyDestroyBadge(orphan);
                     orphan.destroy();
                     this._pulsarMagnificationClones.delete(icon);
                     icon._pulsarMagnifyClone = null;
+                    const badge = icon._notificationBadgeBin;
+                    if (badge && !badge.is_finalized?.())
+                        badge.opacity = 255;
                 }
             }
 
