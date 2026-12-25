@@ -1797,6 +1797,12 @@ export class DockManager {
             'org.gnome.shell.extensions.dash-to-dock');
         this._appSwitcherSettings = new Gio.Settings({schema_id: 'org.gnome.shell.app-switcher'});
         this._mapSettingsValues();
+        this._applyPositionStylesheet();
+        this._signalsHandler.add([
+            this._settings,
+            'changed::dock-position',
+            () => this._applyPositionStylesheet(),
+        ]);
 
         this._iconTheme = new St.IconTheme();
 
@@ -1882,6 +1888,45 @@ export class DockManager {
 
     get settings() {
         return this._settings;
+    }
+
+    /**
+     * Only the rules of the current dock position are loaded (stylesheet-<position>.css); the rest of the
+     * stylesheet is shared. Every loaded rule is matched against each actor's style, so loading the three
+     * positions that are not used was pure overhead.
+     */
+    _applyPositionStylesheet() {
+        const names = ['top', 'right', 'bottom', 'left'];
+        let name = 'bottom';
+        try {
+            name = names[this._settings.get_enum('dock-position')] ?? 'bottom';
+        } catch (e) {
+            // keep the default
+        }
+        if (this._positionStylesheetName === name)
+            return;
+        this._unloadPositionStylesheet();
+        const file = this._extension.dir.get_child(`stylesheet-${name}.css`);
+        if (!file.query_exists(null))
+            return;
+        const theme = St.ThemeContext.get_for_stage(global.stage).get_theme();
+        theme.load_stylesheet(file);
+        this._positionStylesheet = file;
+        this._positionStylesheetName = name;
+        this._positionTheme = theme;
+    }
+
+    _unloadPositionStylesheet() {
+        if (this._positionStylesheet) {
+            try {
+                this._positionTheme.unload_stylesheet(this._positionStylesheet);
+            } catch (e) {
+                // theme already gone
+            }
+        }
+        this._positionStylesheet = null;
+        this._positionStylesheetName = null;
+        this._positionTheme = null;
     }
 
     static get iconTheme() {
@@ -2726,6 +2771,7 @@ export class DockManager {
         this._removables?.destroy();
         this._removables = null;
         this._iconTheme = null;
+        this._unloadPositionStylesheet();
         this._remoteModel?.destroy();
         this._appIconsDecorator?.destroy();
         this._settings = null;
