@@ -695,6 +695,10 @@ const DockSettings = GObject.registerClass({
             this._builder.get_object('dock_magnification_switch'),
             'active',
             Gio.SettingsBindFlags.DEFAULT);
+        this._settings.bind('dock-normalize-icon-size',
+            this._builder.get_object('dock_normalize_icon_size_switch'),
+            'active',
+            Gio.SettingsBindFlags.DEFAULT);
         this._settings.bind('animate-launch-bounce',
             this._builder.get_object('animate_launch_bounce_switch'),
             'active',

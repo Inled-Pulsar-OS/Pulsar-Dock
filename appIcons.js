@@ -267,7 +267,51 @@ export const DockAbstractAppIcon = GObject.registerClass({
      * lands 1:1 on physical pixels without a downscaled 2x wrapper.
      */
     _createIcon(iconSize) {
-        return super._createIcon(iconSize);
+        const icon = super._createIcon(iconSize);
+        this._pulsarNormalizeIcon(icon);
+        return icon;
+    }
+
+    /**
+     * Even out the visible size of the icon (dock-normalize-icon-size): the
+     * St.Icon is scaled about its centre by the factor measured from the
+     * pixels that are really drawn (iconMetrics.js). The factor lives on the
+     * actor (_pulsarNormScale) so the magnified copy can apply the same one.
+     * A not yet measured icon is drawn as is and eases to its size when the
+     * measurement lands; an unmeasurable one is left alone.
+     */
+    _pulsarNormalizeIcon(icon) {
+        if (!icon || icon._pulsarNormScale !== undefined)
+            return;
+        icon._pulsarNormScale = 1;
+        const manager = Docking.DockManager.getDefault();
+        if (!manager?.settings?.dockNormalizeIconSize || !manager.iconNormalizer)
+            return;
+        let gicon = null;
+        try {
+            gicon = icon.get_gicon?.() ?? icon.gicon ?? null;
+        } catch {
+            return;
+        }
+        const apply = (scale, animate) => {
+            if (icon.is_finalized?.() || !Number.isFinite(scale))
+                return;
+            icon._pulsarNormScale = scale;
+            icon.set_pivot_point(0.5, 0.5);
+            if (animate && icon.mapped) {
+                icon.ease({
+                    scale_x: scale,
+                    scale_y: scale,
+                    duration: 160,
+                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                });
+            } else {
+                icon.set_scale(scale, scale);
+            }
+        };
+        const scale = manager.iconNormalizer.factorFor(gicon, s => apply(s, true));
+        if (scale !== 1)
+            apply(scale, false);
     }
 
     _onDestroy() {

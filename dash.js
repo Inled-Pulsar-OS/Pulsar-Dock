@@ -1499,6 +1499,8 @@ export const DockDash = GObject.registerClass({
         });
         wrapper.add_child(hiResIcon);
         wrapper._pulsarHiRes = hiResPhys;
+        // Same visible-size correction as the real icon (dock-normalize-icon-size)
+        wrapper._pulsarNormScale = realIcon._pulsarNormScale ?? 1;
         wrapper._pulsarHiResIcon = hiResIcon;
         this._pulsarMagnifyFitHiRes(wrapper, slotPhys, slotPhys);
 
@@ -1512,7 +1514,8 @@ export const DockDash = GObject.registerClass({
         if (!hiRes || !icon || icon.is_finalized?.())
             return;
 
-        const scale = Math.min(width / hiRes, height / hiRes);
+        const scale = Math.min(width / hiRes, height / hiRes) *
+            (actor._pulsarNormScale ?? 1);
         // Centred to the half pixel: snapping the origin made the icon jump
         // by a device pixel at a time while the row moved slowly.
         icon.set_position((width - hiRes) / 2, (height - hiRes) / 2);

@@ -41,6 +41,7 @@ import {
 } from './imports.js';
 
 import {Extension} from './dependencies/shell/extensions/extension.js';
+import {IconNormalizer, makeThemeResolver} from './iconNormalizer.js';
 
 // Use __ () and N__() for the extension gettext domain, and reuse
 // the shell domain with the default _() and N_()
@@ -419,6 +420,9 @@ const DockedDash = GObject.registerClass({
             () => this.dash.resetAppIcons());
 
         this._signalsHandler.add(DockManager.iconTheme, 'changed',
+            () => this.dash.resetAppIcons());
+
+        this._signalsHandler.add(this._settings, 'changed::dock-normalize-icon-size',
             () => this.dash.resetAppIcons());
 
         // Since the actor is not a topLevel child and its parent is now not added to the Chrome,
@@ -1805,6 +1809,9 @@ export class DockManager {
         ]);
 
         this._iconTheme = new St.IconTheme();
+        this._iconNormalizer = new IconNormalizer({
+            resolvePath: makeThemeResolver(this._iconTheme),
+        });
 
         this._desktopIconsUsableArea = new DesktopIconsIntegration.DesktopIconsUsableAreaClass(extension);
         this._oldDash = Main.overview.isDummy ? null : Main.overview.dash;
@@ -1939,6 +1946,10 @@ export class DockManager {
 
     get iconTheme() {
         return this._iconTheme;
+    }
+
+    get iconNormalizer() {
+        return this._iconNormalizer;
     }
 
     get fm1Client() {
@@ -2770,6 +2781,8 @@ export class DockManager {
         Locations.unWrapFileManagerApp();
         this._removables?.destroy();
         this._removables = null;
+        this._iconNormalizer?.destroy();
+        this._iconNormalizer = null;
         this._iconTheme = null;
         this._unloadPositionStylesheet();
         this._remoteModel?.destroy();
